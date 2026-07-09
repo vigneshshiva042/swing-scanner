@@ -89,26 +89,33 @@ def _load_with_yfinance(symbols: List[str]) -> pd.DataFrame | None:
     return combined
 
 
-def load_market_data(symbols: List[str] | None = None) -> pd.DataFrame:
+def load_market_data(symbols: List[str] | None = None) -> tuple[pd.DataFrame, str]:
     symbols = symbols or DEFAULT_SYMBOLS
     cache_file = Path("data") / "market_data.parquet"
     cache_file.parent.mkdir(exist_ok=True)
+
+    cached_frame = None
     if cache_file.exists():
-        return pd.read_parquet(cache_file)
+        cached_frame = pd.read_parquet(cache_file)
 
     frame = _load_with_yfinance(symbols)
-    if frame is None:
-        frames = []
-        for idx, symbol in enumerate(symbols):
-            frames.append(_synthetic_ohlcv(symbol, 120 + idx * 10, idx + 7))
-        frame = pd.concat(frames, ignore_index=True)
-    else:
+    if frame is not None and not frame.empty:
         frame = frame.sort_values(["symbol", "date"]).reset_index(drop=True)
+        frame["date"] = pd.to_datetime(frame["date"])
+        frame.to_parquet(cache_file, index=False)
+        return frame, "Live yfinance data"
 
+    if cached_frame is not None:
+        return cached_frame, "Cached market data"
+
+    frames = []
+    for idx, symbol in enumerate(symbols):
+        frames.append(_synthetic_ohlcv(symbol, 120 + idx * 10, idx + 7))
+    frame = pd.concat(frames, ignore_index=True)
     frame["date"] = pd.to_datetime(frame["date"])
     frame = frame.sort_values(["symbol", "date"]).reset_index(drop=True)
     frame.to_parquet(cache_file, index=False)
-    return frame
+    return frame, "Synthetic fallback data"
 
 
 def calculate_indicators(frame: pd.DataFrame) -> pd.DataFrame:
@@ -221,8 +228,8 @@ def _risk_metrics(row: pd.Series) -> dict:
     }
 
 
-def run_scan(symbols: List[str] | None = None, top_n: int = 10) -> pd.DataFrame:
-    data = load_market_data(symbols)
+def run_scan(symbols: List[str] | None = None, top_n: int = 10) -> tuple[pd.DataFrame, str]:
+    data, data_source = load_market_data(symbols)
     enriched = calculate_indicators(data)
 
     rows = []
@@ -246,13 +253,14 @@ def run_scan(symbols: List[str] | None = None, top_n: int = 10) -> pd.DataFrame:
             rows.append(bucket.iloc[0])
 
     if not rows:
-        return pd.DataFrame(columns=["symbol", "score", "entry", "sl", "target1", "target2", "risk_reward", "pattern", "position_size"])
+        empty = pd.DataFrame(columns=["symbol", "score", "entry", "sl", "target1", "target2", "risk_reward", "pattern", "position_size"])
+        return empty, data_source
 
     result = pd.DataFrame(rows)
     result = result.sort_values(["score", "risk_reward"], ascending=[False, False]).head(top_n).reset_index(drop=True)
     result.index = range(1, len(result) + 1)
     result.index.name = "rank"
-    return result
+    return result, data_source
 
 
 if __name__ == "__main__":

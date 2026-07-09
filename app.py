@@ -9,12 +9,13 @@ st.caption("Evening scan for the best swing-trading setups from a curated qualit
 
 if st.button("Run Evening Scan", use_container_width=True):
     with st.spinner("Scanning the market universe..."):
-        report = run_scan()
+        report, data_source = run_scan()
 
     if report.empty:
         st.warning("No high-confidence setups were detected. Try widening the universe or scanning again.")
         st.stop()
 
+    st.info(f"Data source: {data_source}")
     st.subheader("Top 10 Swing Setups")
     st.dataframe(
         report[["symbol", "score", "entry", "sl", "target1", "target2", "risk_reward", "pattern", "position_size"]],
